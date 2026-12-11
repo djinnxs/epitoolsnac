@@ -6,8 +6,56 @@ import unicodedata
 
 import pandas as pd
 
+try:
+    import duckdb
+    HAS_DUCKDB = True
+except ImportError:
+    HAS_DUCKDB = False
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
+
+# Los resúmenes se generan a partir de la base ya normalizada. Son los archivos
+# que consumen las páginas que no necesitan el detalle fila por fila.
+RESUMENES = {
+    'resumen_provincia.parquet': """
+        SELECT CODIGO_PROVINCIA, PROVINCIA, ANIO, SEMANA,
+               ID_SNVS_EVENTO_AGRP, NOMBREEVENTOAGRP,
+               CAST(SUM(CANTIDAD) AS BIGINT) AS CANTIDAD
+        FROM read_parquet('{base}')
+        GROUP BY ALL
+    """,
+    'resumen_departamento.parquet': """
+        SELECT CODIGO_PROVINCIA, PROVINCIA, COD_DEPTO, DEPARTAMENTO,
+               ANIO, SEMANA, ID_SNVS_EVENTO_AGRP, NOMBREEVENTOAGRP,
+               CAST(SUM(CANTIDAD) AS BIGINT) AS CANTIDAD
+        FROM read_parquet('{base}')
+        GROUP BY ALL
+    """,
+    'resumen_edad.parquet': """
+        SELECT CODIGO_PROVINCIA, PROVINCIA, ANIO, SEMANA,
+               ID_SNVS_EVENTO_AGRP, NOMBREEVENTOAGRP, IDEDAD, GRUPO,
+               CAST(SUM(CANTIDAD) AS BIGINT) AS CANTIDAD
+        FROM read_parquet('{base}')
+        GROUP BY ALL
+    """,
+}
+
+# Columnas que agrupa cada resumen (para el camino sin DuckDB).
+GRUPOS_RESUMEN = {
+    'resumen_provincia.parquet': [
+        'CODIGO_PROVINCIA', 'PROVINCIA', 'ANIO', 'SEMANA',
+        'ID_SNVS_EVENTO_AGRP', 'NOMBREEVENTOAGRP',
+    ],
+    'resumen_departamento.parquet': [
+        'CODIGO_PROVINCIA', 'PROVINCIA', 'COD_DEPTO', 'DEPARTAMENTO',
+        'ANIO', 'SEMANA', 'ID_SNVS_EVENTO_AGRP', 'NOMBREEVENTOAGRP',
+    ],
+    'resumen_edad.parquet': [
+        'CODIGO_PROVINCIA', 'PROVINCIA', 'ANIO', 'SEMANA',
+        'ID_SNVS_EVENTO_AGRP', 'NOMBREEVENTOAGRP', 'IDEDAD', 'GRUPO',
+    ],
+}
 
 
 def normalize_str(s):
@@ -91,13 +139,18 @@ def build_base_semanal(csv_path):
     # Agregar duplicados por las claves del cuadro agregado
     keys = ['CODIGO_PROVINCIA', 'PROVINCIA', 'COD_DEPTO', 'DEPARTAMENTO', 'LOCALIDAD',
             'ANIO', 'SEMANA', 'NOMBREEVENTOAGRP', 'ID_SNVS_EVENTO_AGRP', 'IDEDAD', 'GRUPO']
-    df = df.groupby(keys, as_index=False)['CANTIDAD'].sum()
+    df = df.groupby(keys, as_index=False, observed=True)['CANTIDAD'].sum()
 
-    # Fecha (inicio de semana epidemiológica) derivada de ANIO/SEMANA
-    df['FECHAREGISTROCLINICA'] = df.apply(
-        lambda r: epiweek_to_date(int(r['ANIO']), max(int(r['SEMANA']), 1)).isoformat(),
-        axis=1,
-    )
+    # Fecha de inicio de la semana epidemiológica, como fecha real (no texto).
+    pares = df[['ANIO', 'SEMANA']].drop_duplicates()
+    mapa_fechas = {
+        (int(a), max(int(s), 1)): epiweek_to_date(int(a), max(int(s), 1))
+        for a, s in zip(pares['ANIO'], pares['SEMANA'])
+    }
+    df['FECHAREGISTROCLINICA'] = pd.to_datetime([
+        mapa_fechas[(int(a), max(int(s), 1))]
+        for a, s in zip(df['ANIO'], df['SEMANA'])
+    ])
 
     # Optimizar tipos de datos
     df['ANIO'] = df['ANIO'].astype('int16')
@@ -111,20 +164,71 @@ def build_base_semanal(csv_path):
     for col in cols_cat:
         df[col] = df[col].astype('category')
 
-    df['FECHAREGISTROCLINICA'] = df['FECHAREGISTROCLINICA'].astype(str)
-
     col_order = ['CODIGO_PROVINCIA', 'PROVINCIA', 'COD_DEPTO', 'DEPARTAMENTO', 'LOCALIDAD',
                  'ANIO', 'SEMANA', 'NOMBREEVENTOAGRP', 'ID_SNVS_EVENTO_AGRP',
                  'IDEDAD', 'GRUPO', 'CANTIDAD', 'FECHAREGISTROCLINICA']
     df = df[col_order]
 
+    # Ordenar agrupa valores parecidos y mejora mucho la compresión y el
+    # "salto" de bloques que hace DuckDB al filtrar por año/provincia.
+    df = df.sort_values(
+        ['ANIO', 'CODIGO_PROVINCIA', 'SEMANA', 'COD_DEPTO',
+         'ID_SNVS_EVENTO_AGRP', 'IDEDAD'],
+        kind='stable',
+    ).reset_index(drop=True)
+
     return df
+
+
+def export_resumenes():
+    """Genera los resúmenes que consumen las páginas (provincia/depto/edad)."""
+    base_path = os.path.join(DATA_DIR, 'base_semanal.parquet')
+    if not os.path.exists(base_path):
+        print('No existe base_semanal.parquet: no se generan resúmenes.')
+        return
+
+    if HAS_DUCKDB:
+        base_sql = base_path.replace('\\', '/')
+        con = duckdb.connect()
+        try:
+            for nombre, sql in RESUMENES.items():
+                salida = os.path.join(DATA_DIR, nombre)
+                print(f'Generando {salida}...')
+                con.execute(
+                    f"COPY ({sql.format(base=base_sql)}) TO '{salida}' "
+                    f"(FORMAT PARQUET, COMPRESSION ZSTD)"
+                )
+                tamaño = os.path.getsize(salida) / (1024 * 1024)
+                print(f'  OK: {nombre} ({tamaño:.2f} MB)')
+            print('¡Resúmenes actualizados!')
+        except Exception as e:
+            print(f'Error generando resúmenes: {e}')
+        finally:
+            con.close()
+        return
+
+    # Camino sin DuckDB: misma agregación con pandas.
+    base = pd.read_parquet(base_path)
+    for nombre, grupo in GRUPOS_RESUMEN.items():
+        salida = os.path.join(DATA_DIR, nombre)
+        print(f'Generando {salida}...')
+        out = (
+            base.groupby(grupo, as_index=False, observed=True)['CANTIDAD']
+            .sum()
+            .reset_index(drop=True)
+        )
+        out.to_parquet(salida, engine='pyarrow', compression='zstd', index=False)
+        tamaño = os.path.getsize(salida) / (1024 * 1024)
+        print(f'  OK: {nombre} ({tamaño:.2f} MB)')
+    print('¡Resúmenes actualizados!')
 
 
 def main():
     parser = argparse.ArgumentParser(description='ETL Base_uni.csv -> base_semanal.parquet')
     parser.add_argument('--csv', default=os.getenv('BASE_UNI_CSV', ''),
                         help='Ruta a Base_uni.csv')
+    parser.add_argument('--conservar-csv', action='store_true',
+                        help='No borrar Base_uni.csv después de generar el parquet')
     args = parser.parse_args()
 
     csv_path = args.csv
@@ -146,8 +250,14 @@ def main():
 
     output_path = os.path.join(DATA_DIR, 'base_semanal.parquet')
     os.makedirs(DATA_DIR, exist_ok=True)
-    df.to_parquet(output_path, engine='pyarrow', compression='snappy')
+    df.to_parquet(output_path, engine='pyarrow', compression='zstd', index=False)
     print(f'[OK] base_semanal.parquet actualizado en {output_path}')
+
+    export_resumenes()
+
+    if not args.conservar_csv:
+        os.remove(csv_path)
+        print(f'[OK] CSV eliminado: {csv_path}')
 
 
 if __name__ == '__main__':

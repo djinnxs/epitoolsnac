@@ -1,5 +1,6 @@
 # utils/common.py
 import os
+import re
 import streamlit as st
 import pandas as pd
 import io
@@ -234,21 +235,104 @@ def _parse_sql(sql, df):
 
     return result
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def _run_query(formatted_query, path, use_duckdb):
+# Resúmenes precalculados por el ETL. La base detallada sólo se usa cuando la
+# consulta necesita columnas que no están en ningún resumen.
+_SUMMARY_PROVINCIA = 'resumen_provincia.parquet'
+_SUMMARY_DEPARTAMENTO = 'resumen_departamento.parquet'
+_SUMMARY_EDAD = 'resumen_edad.parquet'
+_BASE_DETALLE = 'base_semanal.parquet'
+
+# Columnas de texto con pocos valores distintos: guardarlas como "category"
+# reduce la memoria al pasarlas a pandas. Sólo se aplica en cargas grandes.
+_COLUMNAS_CATEGORIA = {
+    'CODIGO_PROVINCIA', 'PROVINCIA', 'COD_DEPTO', 'DEPARTAMENTO',
+    'LOCALIDAD', 'NOMBREEVENTOAGRP', 'GRUPO', 'ESTADO', 'ORIGEN',
+}
+_COLUMNAS_FECHA = {'FECHAREGISTROCLINICA', 'FECHAREGISTROENCABEZADO'}
+
+
+def _optimizar_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """Reduce el peso en memoria sin cambiar los datos."""
+    if df is None or df.empty:
+        return df
+    # Las categorías sólo se aprovechan en las cargas grandes (base completa).
+    # En resultados chicos no ahorran nada y complican algunos agrupamientos
+    # en versiones anteriores de pandas (las que usa Streamlit Cloud).
+    usar_categorias = len(df) >= 1_000_000
+    for col in df.columns:
+        if usar_categorias and col in _COLUMNAS_CATEGORIA and df[col].dtype == object:
+            if df[col].nunique(dropna=True) <= 5000:
+                df[col] = df[col].astype('category')
+        elif col in _COLUMNAS_FECHA and df[col].dtype == object:
+            df[col] = pd.to_datetime(df[col], errors='coerce')
+    return df
+
+
+def _menciona(query: str, *palabras: str) -> bool:
+    # Sin \b final: así "fecharegistro" también detecta FECHAREGISTROCLINICA.
+    return any(re.search(rf'\b{palabra}', query) for palabra in palabras)
+
+
+def _archivo_resumen(query: str) -> str:
+    """Devuelve el resumen más chico que puede resolver la consulta."""
+    q = query.lower()
+    necesita_fecha = _menciona(q, 'fecharegistro', 'localidad', 'origen', 'estado')
+    necesita_depto = _menciona(q, 'departamento', 'cod_depto')
+    necesita_edad = _menciona(q, 'grupo', 'idedad')
+
+    if necesita_fecha or (necesita_depto and necesita_edad):
+        return _BASE_DETALLE
+    if necesita_depto:
+        return _SUMMARY_DEPARTAMENTO
+    if necesita_edad:
+        return _SUMMARY_EDAD
+    return _SUMMARY_PROVINCIA
+
+
+def _archivo_mas_chico(*nombres: str) -> str:
+    """Primer archivo que exista; si no hay resúmenes, usa la base detallada."""
+    for nombre in nombres:
+        if os.path.exists(get_parquet_path(nombre)):
+            return nombre
+    return _BASE_DETALLE
+
+
+@st.cache_data(ttl=3600, max_entries=48, show_spinner=False)
+def _ejecutar_consulta(path: str, formatted_query: str, use_duckdb: bool) -> pd.DataFrame:
     """Núcleo de consulta cacheado: la misma query se resuelve una sola vez por hora."""
     if use_duckdb:
         with duckdb.connect() as con:
-            return con.execute(formatted_query).df()
-    df = pd.read_parquet(path)
-    return _parse_sql(formatted_query, df)
+            df = con.execute(formatted_query).df()
+    else:
+        df = _parse_sql(formatted_query, pd.read_parquet(path))
+    return _optimizar_dtypes(df)
 
-def query_duckdb(query, filename='base_semanal.parquet'):
-    path = check_parquet_exists(filename)
-    path = path.replace('\\', '/')
-    formatted_query = query.replace('{parquet}', f"'{path}'")
+
+def query_duckdb(query, filename='base_semanal.parquet', use_cache=True):
+    """
+    Ejecuta consulta SQL sobre Parquet usando DuckDB (o pandas si falta DuckDB).
+
+    - Cachea el resultado (1 hora) para no repetir el trabajo en cada interacción.
+    - Si se consulta la base detallada y la consulta no necesita detalle, usa
+      automáticamente el resumen precalculado más chico (provincia/depto/edad).
+    - use_cache=False para páginas que ya cachean su propio DataFrame grande.
+    """
+    if filename == _BASE_DETALLE:
+        nombre = _archivo_resumen(query)
+        if not os.path.exists(get_parquet_path(nombre)):
+            nombre = _BASE_DETALLE
+        filename = nombre
+    path = check_parquet_exists(filename).replace('\\', '/')
     try:
-        return _run_query(formatted_query, path, HAS_DUCKDB)
+        formatted_query = query.replace('{parquet}', f"'{path}'")
+        if use_cache:
+            return _ejecutar_consulta(path, formatted_query, HAS_DUCKDB)
+        if HAS_DUCKDB:
+            with duckdb.connect() as con:
+                df = con.execute(formatted_query).df()
+        else:
+            df = _parse_sql(formatted_query, pd.read_parquet(path))
+        return _optimizar_dtypes(df)
     except Exception as e:
         st.error(f"Error consultando datos: {e}")
         return pd.DataFrame()
@@ -256,10 +340,13 @@ def query_duckdb(query, filename='base_semanal.parquet'):
 @st.cache_data(ttl=3600)
 def get_distinct_years():
     try:
-        path = get_parquet_path().replace('\\', '/')
-        if os.path.exists(path):
-            df = pd.read_parquet(path, columns=['ANIO'])
-            return sorted(df['ANIO'].dropna().astype(int).unique().tolist(), reverse=True)
+        archivo = _archivo_mas_chico(_SUMMARY_PROVINCIA, _BASE_DETALLE)
+        df = query_duckdb(
+            "SELECT DISTINCT ANIO FROM {parquet} WHERE ANIO IS NOT NULL ORDER BY ANIO DESC",
+            filename=archivo,
+        )
+        if not df.empty:
+            return df['ANIO'].astype(int).tolist()
     except Exception:
         pass
     return []
@@ -267,10 +354,13 @@ def get_distinct_years():
 @st.cache_data(ttl=3600)
 def get_distinct_events():
     try:
-        path = get_parquet_path().replace('\\', '/')
-        if os.path.exists(path):
-            df = pd.read_parquet(path, columns=['NOMBREEVENTOAGRP'])
-            return sorted(df['NOMBREEVENTOAGRP'].dropna().unique().tolist())
+        archivo = _archivo_mas_chico(_SUMMARY_PROVINCIA, _BASE_DETALLE)
+        df = query_duckdb(
+            "SELECT DISTINCT NOMBREEVENTOAGRP FROM {parquet} WHERE NOMBREEVENTOAGRP IS NOT NULL ORDER BY NOMBREEVENTOAGRP",
+            filename=archivo,
+        )
+        if not df.empty:
+            return df['NOMBREEVENTOAGRP'].tolist()
     except Exception:
         pass
     return []
@@ -278,10 +368,13 @@ def get_distinct_events():
 @st.cache_data(ttl=3600)
 def get_distinct_provinces():
     try:
-        path = get_parquet_path().replace('\\', '/')
-        if os.path.exists(path):
-            df = pd.read_parquet(path, columns=['PROVINCIA'])
-            return sorted(df['PROVINCIA'].dropna().unique().tolist())
+        archivo = _archivo_mas_chico(_SUMMARY_PROVINCIA, _BASE_DETALLE)
+        df = query_duckdb(
+            "SELECT DISTINCT PROVINCIA FROM {parquet} WHERE PROVINCIA IS NOT NULL ORDER BY PROVINCIA",
+            filename=archivo,
+        )
+        if not df.empty:
+            return df['PROVINCIA'].tolist()
     except Exception:
         pass
     return []
@@ -289,10 +382,13 @@ def get_distinct_provinces():
 @st.cache_data(ttl=3600)
 def get_distinct_departments():
     try:
-        path = get_parquet_path().replace('\\', '/')
-        if os.path.exists(path):
-            df = pd.read_parquet(path, columns=['DEPARTAMENTO'])
-            return sorted(df['DEPARTAMENTO'].dropna().unique().tolist())
+        archivo = _archivo_mas_chico(_SUMMARY_DEPARTAMENTO, _BASE_DETALLE)
+        df = query_duckdb(
+            "SELECT DISTINCT DEPARTAMENTO FROM {parquet} WHERE DEPARTAMENTO IS NOT NULL ORDER BY DEPARTAMENTO",
+            filename=archivo,
+        )
+        if not df.empty:
+            return df['DEPARTAMENTO'].tolist()
     except Exception:
         pass
     return []
@@ -452,6 +548,11 @@ def get_data_corte(filename='base_semanal.parquet'):
     {'anio', 'semana', 'fecha_inicio', 'fecha_fin'} o None si no hay datos."""
     try:
         path = get_parquet_path(filename)
+        # Para el corte alcanza con el resumen (evita leer la base completa).
+        if filename == 'base_semanal.parquet':
+            resumen = get_parquet_path(_SUMMARY_PROVINCIA)
+            if os.path.exists(resumen):
+                path = resumen
         if not os.path.exists(path):
             return None
         df = pd.read_parquet(path, columns=['ANIO', 'SEMANA'])

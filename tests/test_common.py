@@ -3,8 +3,8 @@
 Cubre:
 - Semana epidemiológica (helpers centralizados desde 7 páginas).
 - Corte de datos visible en el dashboard.
-- _parse_sql: el motor SQL-en-pandas que usa streamlit.io (duckdb no está
-  en requirements.txt). Incluye la regresión del bug "ORDER BYLIMIT".
+- _parse_sql: el motor SQL-en-pandas de respaldo cuando DuckDB no está
+  disponible. Incluye la regresión del bug "ORDER BYLIMIT".
 """
 import sys
 from datetime import date
