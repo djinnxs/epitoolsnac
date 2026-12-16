@@ -87,8 +87,10 @@ with menu_cols2[1]:
     st.page_link("pages/24_RetrasoReporte.py", label="Retraso de Reporte", icon="⏳")
 
 with menu_cols2[2]:
-    st.markdown("#### ℹ️ Otros")
-    st.page_link("pages/25_ReporteSemanal.py", label="Reporte Semanal (PDF)", icon="📄")
+    st.markdown("#### 📦 Otros")
+    st.page_link("pages/25_ReporteSemanal.py", label="Reporte Semanal (PDF)", icon="📰")
+    st.page_link("pages/24_DiseaseOutbreaks.py", label="Monitor de Brotes", icon="🦠")
+    st.page_link("pages/26_PerfilProvincia.py", label="Perfil Provincial", icon="🧭")
     st.page_link("pages/30_About.py", label="Acerca de SEI", icon="ℹ️")
 
 st.markdown("---")
