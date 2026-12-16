@@ -97,8 +97,6 @@ if calcular_tabla:
         clinica.reset_index(drop=True, inplace=True)
 
         df_agrupado = clinica.groupby([nivel_col, 'ANIO', 'SEMANA', 'NOMBREEVENTOAGRP'], as_index=False, observed=True).agg({
-            'IDEDAD': 'first',
-            'GRUPO': 'first',
             'CANTIDAD': 'sum'
         })
 
@@ -107,17 +105,17 @@ if calcular_tabla:
         df_semana = df_agrupado[df_agrupado['SEMANA'] == semana]
         df_acumulado = df_agrupado[df_agrupado['SEMANA'] <= semana]
 
-        df_semana = df_semana.groupby([nivel_col, 'ANIO'], as_index=False)['CANTIDAD'].sum()
-        df_acumulado = df_acumulado.groupby([nivel_col, 'ANIO'], as_index=False)['CANTIDAD'].sum()
+        df_semana = df_semana.groupby([nivel_col, 'ANIO'], as_index=False, observed=True)['CANTIDAD'].sum()
+        df_acumulado = df_acumulado.groupby([nivel_col, 'ANIO'], as_index=False, observed=True)['CANTIDAD'].sum()
 
         df_declarados = df_semana.pivot(index=nivel_col, columns='ANIO', values='CANTIDAD')
         df_acumulados = df_acumulado.pivot(index=nivel_col, columns='ANIO', values='CANTIDAD')
 
-        df_mediana_sem = df_semana.groupby(nivel_col)['CANTIDAD'].median()
-        df_mediana_acum = df_acumulado.groupby(nivel_col)['CANTIDAD'].sum() / df_acumulado.groupby(nivel_col).size()
+        df_mediana_sem = df_semana.groupby(nivel_col, observed=True)['CANTIDAD'].median()
+        df_mediana_acum = df_acumulado.groupby(nivel_col, observed=True)['CANTIDAD'].sum() / df_acumulado.groupby(nivel_col, observed=True).size()
 
         df_indice_epidemico_sem = df_semana.set_index(nivel_col)['CANTIDAD'] / df_mediana_sem
-        df_indice_epidemico_acum = df_acumulado.groupby(nivel_col)['CANTIDAD'].sum() / df_mediana_acum
+        df_indice_epidemico_acum = df_acumulado.groupby(nivel_col, observed=True)['CANTIDAD'].sum() / df_mediana_acum
 
         all_indices = pd.Index(df_declarados.index.union(df_acumulados.index).union(df_mediana_sem.index).union(df_mediana_acum.index)).drop_duplicates()
 
