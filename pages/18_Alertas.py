@@ -166,7 +166,7 @@ if st.button("🔍 Escanear Brotes Automáticamente", type="primary"):
     # ── Calcular cuartiles por código de departamento y evento ────────────────
     # (si se agrupara por nombre, los departamentos homónimos de distintas
     #  provincias —ejem. "Capital"— quedarian mezclados)
-    cuartiles = df_hist.groupby(['COD_DEPTO', 'NOMBREEVENTOAGRP'])['CANTIDAD'].agg(
+    cuartiles = df_hist.groupby(['COD_DEPTO', 'NOMBREEVENTOAGRP'], observed=True)['CANTIDAD'].agg(
         q25=lambda x: x.quantile(0.25),
         q50=lambda x: x.quantile(0.50),
         q75=lambda x: x.quantile(umbral_pct_alerta / 100),

@@ -276,7 +276,7 @@ if st.button("🦠 Analizar Sindemia", type="primary"):
     col_pie, col_top = st.columns(2)
     with col_pie:
         st.markdown("#### 🥧 Composición por evento (total anual)")
-        tot_ev = df_anio.groupby('NOMBREEVENTOAGRP')['CASOS'].sum().reset_index()
+        tot_ev = df_anio.groupby('NOMBREEVENTOAGRP', observed=True)['CASOS'].sum().reset_index()
         tot_ev['short'] = tot_ev['NOMBREEVENTOAGRP'].str[:25] + '...'
         fig_pie = px.pie(tot_ev, values='CASOS', names='short',
                          hole=0.4, color_discrete_sequence=paleta,

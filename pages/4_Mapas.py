@@ -55,10 +55,10 @@ def load_population_data():
 
         poblacion_depto["juri"] = poblacion_depto["juri"].astype(str).str.zfill(5)
         poblacion_depto = poblacion_depto[poblacion_depto["sexo_nombre"] == "Ambos sexos"]
-        poblacion_depto = poblacion_depto.groupby(["ano", "juri", "juri_nombre"], as_index=False)["poblacion"].sum()
+        poblacion_depto = poblacion_depto.groupby(["ano", "juri", "juri_nombre"], as_index=False, observed=True)["poblacion"].sum()
 
         poblacion_prov = poblacion_prov[poblacion_prov["sexo_nombre"] == "Ambos sexos"]
-        poblacion_prov = poblacion_prov.groupby(["ano", "juri", "juri_nombre"], as_index=False)["poblacion"].sum()
+        poblacion_prov = poblacion_prov.groupby(["ano", "juri", "juri_nombre"], as_index=False, observed=True)["poblacion"].sum()
 
         return poblacion_prov, poblacion_depto
     except Exception as e:
@@ -105,7 +105,7 @@ filtered['CODIGO_PROVINCIA'] = filtered['CODIGO_PROVINCIA'].astype(str).str.zfil
 filtered['COD_DEPTO'] = filtered['COD_DEPTO'].astype(str).str.zfill(5)
 
 # Agrupamos datos por nivel territorial
-df_agrupado = filtered.groupby(['PROVINCIA', 'DEPARTAMENTO', 'ANIO', 'NOMBREEVENTOAGRP'], as_index=False).agg({
+df_agrupado = filtered.groupby(['PROVINCIA', 'DEPARTAMENTO', 'ANIO', 'NOMBREEVENTOAGRP'], as_index=False, observed=True).agg({
     'CODIGO_PROVINCIA': 'first',
     'COD_DEPTO': 'first',
     'CANTIDAD': 'sum'
@@ -125,7 +125,7 @@ with tab_mapa:
 
     with left_col:
         st.subheader("Nivel Provincia")
-        agrupado_prov = df_agrupado.groupby(["PROVINCIA", "CODIGO_PROVINCIA"], as_index=False)["CANTIDAD"].sum()
+        agrupado_prov = df_agrupado.groupby(["PROVINCIA", "CODIGO_PROVINCIA"], as_index=False, observed=True)["CANTIDAD"].sum()
         merge_prov = gdf_prov.merge(agrupado_prov, left_on='in1', right_on='CODIGO_PROVINCIA', how='left')
         merge_prov["CANTIDAD"] = merge_prov["CANTIDAD"].fillna(0)
 
@@ -192,7 +192,7 @@ with tab_mapa:
 
     with right_col:
         st.subheader("Nivel Departamento")
-        agrupado_depto = df_agrupado.groupby(["DEPARTAMENTO", "COD_DEPTO", "PROVINCIA"], as_index=False)["CANTIDAD"].sum()
+        agrupado_depto = df_agrupado.groupby(["DEPARTAMENTO", "COD_DEPTO", "PROVINCIA"], as_index=False, observed=True)["CANTIDAD"].sum()
         merge_depto = gdf_depto.merge(agrupado_depto, left_on='in1', right_on='COD_DEPTO', how='left')
         merge_depto["CANTIDAD"] = merge_depto["CANTIDAD"].fillna(0)
 
@@ -288,8 +288,8 @@ with tab_biv:
         prev_max = sem_max - 4
         prev_min = max(1, sem_max - 7)
 
-        reciente = df_sem[df_sem['SEMANA'] >= rec_min].groupby('COD_DEPTO')['CANTIDAD'].sum()
-        previo = df_sem[(df_sem['SEMANA'] >= prev_min) & (df_sem['SEMANA'] <= prev_max)].groupby('COD_DEPTO')['CANTIDAD'].sum()
+        reciente = df_sem[df_sem['SEMANA'] >= rec_min].groupby('COD_DEPTO', observed=True)['CANTIDAD'].sum()
+        previo = df_sem[(df_sem['SEMANA'] >= prev_min) & (df_sem['SEMANA'] <= prev_max)].groupby('COD_DEPTO', observed=True)['CANTIDAD'].sum()
 
         biv = merge_depto[['COD_DEPTO', 'DEPARTAMENTO', 'PROVINCIA', 'CANTIDAD', 'poblacion', 'geometry']].copy()
         biv['RECIENTE'] = biv['COD_DEPTO'].map(reciente).fillna(0)

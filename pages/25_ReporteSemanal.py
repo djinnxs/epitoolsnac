@@ -88,7 +88,7 @@ def construir_reporte(anio, evento, n_sem):
 
     # Eventos
     ev = (
-        df.groupby("NOMBREEVENTOAGRP")["CANTIDAD"].sum()
+        df.groupby("NOMBREEVENTOAGRP", observed=True)["CANTIDAD"].sum()
         .sort_values(ascending=False).head(10)
     )
     filas_ev = "".join(
@@ -98,7 +98,7 @@ def construir_reporte(anio, evento, n_sem):
     )
 
     # Provincias (con tasa)
-    prov = df.groupby("PROVINCIA")["CANTIDAD"].sum().sort_values(ascending=False).head(10)
+    prov = df.groupby("PROVINCIA", observed=True)["CANTIDAD"].sum().sort_values(ascending=False).head(10)
     pob = load_population_province(anio)
     tasas = {}
     if not pob.empty:

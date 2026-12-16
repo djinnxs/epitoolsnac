@@ -221,7 +221,7 @@ if st.session_state.query_result is not None and st.session_state.query_params i
             geo_label = 'Departamento' if has_depto else 'Provincia'
 
             if viz_type == "Barras por Provincia":
-                df_geo = df_result.groupby(geo_col, as_index=False)['CANTIDAD'].sum()
+                df_geo = df_result.groupby(geo_col, as_index=False, observed=True)['CANTIDAD'].sum()
                 df_geo = df_geo.rename(columns={geo_col: geo_label})
                 fig = px.bar(
                     df_geo.sort_values('CANTIDAD', ascending=False),
@@ -238,7 +238,7 @@ if st.session_state.query_result is not None and st.session_state.query_params i
                 if 'EVENTO' not in df_result.columns:
                     st.info("No hay datos de eventos para graficar.")
                 else:
-                    df_evento = df_result.groupby('EVENTO', as_index=False)['CANTIDAD'].sum()
+                    df_evento = df_result.groupby('EVENTO', as_index=False, observed=True)['CANTIDAD'].sum()
                     fig = px.bar(
                         df_evento.sort_values('CANTIDAD', ascending=False),
                         x='EVENTO',

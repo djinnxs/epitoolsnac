@@ -209,7 +209,7 @@ if st.button("▶ Generar Mapa Animado", type="primary"):
 
     with col_s2:
         st.markdown("#### 🏆 Top 10 Departamentos (total del período)")
-        top = df.groupby('DEPARTAMENTO')['CANTIDAD'].sum().nlargest(10).reset_index()
+        top = df.groupby('DEPARTAMENTO', observed=True)['CANTIDAD'].sum().nlargest(10).reset_index()
         fig3 = px.bar(
             top, x='CANTIDAD', y='DEPARTAMENTO', orientation='h',
             color='CANTIDAD', color_continuous_scale='YlOrRd',

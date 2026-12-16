@@ -13,7 +13,7 @@ try:
     HAS_DUCKDB = True
 except ImportError:
     HAS_DUCKDB = False
-from utils.common import get_parquet_path, check_parquet_exists, load_population_province, format_number, style_argentina, get_data_corte
+from utils.common import get_parquet_path, check_parquet_exists, load_population_province, format_number, style_argentina, get_data_corte, query_duckdb
 
 # Configuración
 st.set_page_config(page_title="Epidemiologia - Dashboard Nacional", page_icon="Chart", layout="wide")
@@ -22,41 +22,33 @@ from utils.common import show_semana_actual
 show_semana_actual()
 
 # ==================== CARGA DE DATOS DESDE PARQUET ====================
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, max_entries=1)
 def load_data():
-    parquet_path = check_parquet_exists('base_semanal.parquet')
-    if not parquet_path:
+    # use_cache=False: esta función ya cachea el DataFrame grande.
+    df = query_duckdb("""
+        SELECT
+            PROVINCIA, DEPARTAMENTO, ANIO, SEMANA,
+            NOMBREEVENTOAGRP, GRUPO, CANTIDAD, FECHAREGISTROCLINICA
+        FROM {parquet}
+    """, use_cache=False)
+    if df.empty:
         st.error("No se encontró base_semanal.parquet")
         st.stop()
 
-    clean_path = str(parquet_path).replace("\\", "/")
-    
-    if HAS_DUCKDB:
-        df = duckdb.query(f"""
-            SELECT 
-                CODIGO_PROVINCIA, PROVINCIA, DEPARTAMENTO, LOCALIDAD,
-                ANIO, SEMANA, ID_SNVS_EVENTO_AGRP, NOMBREEVENTOAGRP,
-                IDEDAD, GRUPO, CANTIDAD, FECHAREGISTROCLINICA
-            FROM read_parquet('{clean_path}')
-        """).df()
-    else:
-        df = pd.read_parquet(clean_path)
-        cols = ['CODIGO_PROVINCIA', 'PROVINCIA', 'DEPARTAMENTO', 'LOCALIDAD',
-                'ANIO', 'SEMANA', 'ID_SNVS_EVENTO_AGRP', 'NOMBREEVENTOAGRP',
-                'IDEDAD', 'GRUPO', 'CANTIDAD', 'FECHAREGISTROCLINICA']
-        df = df[[c for c in cols if c in df.columns]]
-    
     df["FECHAREGISTROCLINICA"] = pd.to_datetime(df["FECHAREGISTROCLINICA"], errors='coerce')
-    df["NOMBREEVENTOAGRP"] = df["NOMBREEVENTOAGRP"].astype(str)
-    
-    # Normalización de textos para filtros
+
+    # Normalización de textos para filtros (sin inflar memoria: category).
     if 'PROVINCIA' in df.columns:
-        df['PROVINCIA'] = df['PROVINCIA'].astype(str).str.title()
+        if isinstance(df['PROVINCIA'].dtype, pd.CategoricalDtype):
+            df['PROVINCIA'] = df['PROVINCIA'].cat.rename_categories(lambda s: str(s).title())
+        else:
+            df['PROVINCIA'] = df['PROVINCIA'].astype(str).str.title()
     if 'DEPARTAMENTO' in df.columns:
-        df['DEPARTAMENTO'] = df['DEPARTAMENTO'].astype(str).str.title()
-    if 'LOCALIDAD' in df.columns:
-        df['LOCALIDAD'] = df['LOCALIDAD'].astype(str).str.title()
-        
+        if isinstance(df['DEPARTAMENTO'].dtype, pd.CategoricalDtype):
+            df['DEPARTAMENTO'] = df['DEPARTAMENTO'].cat.rename_categories(lambda s: str(s).title())
+        else:
+            df['DEPARTAMENTO'] = df['DEPARTAMENTO'].astype(str).str.title()
+
     return df
 
 # CARGAMOS PRIMERO
@@ -114,7 +106,7 @@ columna_valor = "CANTIDAD"
 label_valor = "Casos"
 
 # ==================== LÓGICA DE FILTRADO ====================
-@st.cache_data
+# Sin cache: hashear un DataFrame de 5M de filas cuesta más que filtrarlo.
 def filter_dataframe(df, date1, date2, ANIO, EVENTO, PROVINCIA, GRUPO):
     f = df[(df["FECHAREGISTROCLINICA"] >= date1) & 
            (df["FECHAREGISTROCLINICA"] <= date2)].copy()
@@ -127,7 +119,13 @@ def filter_dataframe(df, date1, date2, ANIO, EVENTO, PROVINCIA, GRUPO):
         f = f[f["PROVINCIA"].isin(PROVINCIA)]
     if GRUPO and GRUPO != ["Todos"]: 
         f = f[f["GRUPO"].isin(GRUPO)]
-    
+
+    # Al filtrar quedan categorías "vacías"; sacarlas evita que los gráficos
+    # y tablas muestren provincias/eventos con 0 casos.
+    for col in ("PROVINCIA", "DEPARTAMENTO", "NOMBREEVENTOAGRP", "GRUPO"):
+        if col in f.columns and isinstance(f[col].dtype, pd.CategoricalDtype):
+            f[col] = f[col].cat.remove_unused_categories()
+
     return f
 
 filtered_df = filter_dataframe(df, date1, date2, ANIO, EVENTO, PROVINCIA, GRUPO)
@@ -139,7 +137,7 @@ def _top_categoria(sub, col):
     """Devuelve (valor_maximo, %_del_total) de una categoría, o (None, 0)."""
     if sub.empty:
         return None, 0.0
-    g = (sub.groupby(col, as_index=False)["CANTIDAD"].sum()
+    g = (sub.groupby(col, as_index=False, observed=True)["CANTIDAD"].sum()
          .sort_values("CANTIDAD", ascending=False))
     total = float(g["CANTIDAD"].sum())
     if total <= 0 or g.empty:
@@ -157,7 +155,7 @@ with k2:
     if filtered_df.empty:
         st.metric("📈 Última semana con datos", "—")
     else:
-        sem = (filtered_df.groupby(["ANIO", "SEMANA"], as_index=False)["CANTIDAD"]
+        sem = (filtered_df.groupby(["ANIO", "SEMANA"], as_index=False, observed=True)["CANTIDAD"]
                .sum().sort_values(["ANIO", "SEMANA"]))
         if len(sem) >= 2:
             ult, prev = sem.iloc[-1], sem.iloc[-2]
@@ -197,7 +195,7 @@ if corte:
 # ==================== VISUALIZACIONES ====================
 
 # 1. Gráfico por Provincia
-PROVINCIA_df = filtered_df.groupby("PROVINCIA", as_index=False)["CANTIDAD"].sum().sort_values("CANTIDAD", ascending=False)
+PROVINCIA_df = filtered_df.groupby("PROVINCIA", as_index=False, observed=True)["CANTIDAD"].sum().sort_values("CANTIDAD", ascending=False)
 PROVINCIA_df["PROVINCIA"] = PROVINCIA_df["PROVINCIA"].astype(str)
 
 @st.cache_data
@@ -242,7 +240,7 @@ with cl1:
         st.download_button("Descargar datos Provincias", PROVINCIA_df.to_csv(index=False).encode('utf-8'), "PROVINCIAS.csv", "text/csv")
 with cl2:
     with st.expander("Ver datos de Eventos"):
-        eventos_df = filtered_df.groupby("NOMBREEVENTOAGRP", as_index=False)["CANTIDAD"].sum()
+        eventos_df = filtered_df.groupby("NOMBREEVENTOAGRP", as_index=False, observed=True)["CANTIDAD"].sum()
         st.dataframe(
             style_argentina(eventos_df.style.background_gradient(cmap="Oranges", subset=['CANTIDAD'])),
             width="stretch"
@@ -283,7 +281,7 @@ if not filtered_df.empty:
 # 4. Treemap (Provincia -> Departamento)
 @st.cache_data
 def create_treemap(df, col):
-    df_tree = df.groupby(["PROVINCIA", "DEPARTAMENTO", "NOMBREEVENTOAGRP"], as_index=False)["CANTIDAD"].sum()
+    df_tree = df.groupby(["PROVINCIA", "DEPARTAMENTO", "NOMBREEVENTOAGRP"], as_index=False, observed=True)["CANTIDAD"].sum()
     df_tree["PROVINCIA"] = df_tree["PROVINCIA"].astype(str)
     df_tree["DEPARTAMENTO"] = df_tree["DEPARTAMENTO"].astype(str)
     
@@ -340,3 +338,6 @@ else:
 
 st.markdown("---")
 st.caption(f"Total de registros filtrados: **{len(filtered_df):,}** casos")
+
+
+

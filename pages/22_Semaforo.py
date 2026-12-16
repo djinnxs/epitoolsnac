@@ -188,7 +188,7 @@ if st.button("🚦 Calcular Semáforo", type="primary"):
 
     # ── Cuartiles históricos por departamento ──────────────────────────────────
     if not df_hist.empty:
-        cuart = df_hist.groupby('DEPARTAMENTO')['CASOS_HIST'].agg(
+        cuart = df_hist.groupby('DEPARTAMENTO', observed=True)['CASOS_HIST'].agg(
             p25=lambda x: x.quantile(0.25),
             p50='median',
             p75=lambda x: x.quantile(0.75),

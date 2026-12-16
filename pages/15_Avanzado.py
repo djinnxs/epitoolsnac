@@ -67,7 +67,7 @@ elif analisis_tipo == "Correlación por Evento":
     anio_seleccionado = st.selectbox("Selecciona un año", sorted(df["ANIO"].unique(), reverse=True))
     
     df_anio = df[df["ANIO"] == anio_seleccionado]
-    df_eventos = df_anio.groupby("NOMBREEVENTOAGRP")["CANTIDAD"].sum().reset_index()
+    df_eventos = df_anio.groupby("NOMBREEVENTOAGRP", observed=True)["CANTIDAD"].sum().reset_index()
     df_eventos = df_eventos.sort_values("CANTIDAD", ascending=False)
     
     fig = px.bar(
@@ -92,7 +92,7 @@ elif analisis_tipo == "Distribución por Grupo Etario":
     evento_seleccionado = st.selectbox("Selecciona un evento", eventos)
     
     df_evento = df[df["NOMBREEVENTOAGRP"] == evento_seleccionado]
-    df_grupos = df_evento.groupby("GRUPO")["CANTIDAD"].sum().reset_index()
+    df_grupos = df_evento.groupby("GRUPO", observed=True)["CANTIDAD"].sum().reset_index()
     df_grupos = df_grupos.dropna(subset=["GRUPO"])
     df_grupos = df_grupos.sort_values("CANTIDAD", ascending=False)
     
@@ -115,7 +115,7 @@ elif analisis_tipo == "Comparativa por departamento":
     anio_seleccionado = st.selectbox("Selecciona un año", sorted(df["ANIO"].unique(), reverse=True))
     
     df_filtrado = df[(df["NOMBREEVENTOAGRP"] == evento_seleccionado) & (df["ANIO"] == anio_seleccionado)]
-    df_departamentos = df_filtrado.groupby("DEPARTAMENTO")["CANTIDAD"].sum().reset_index()
+    df_departamentos = df_filtrado.groupby("DEPARTAMENTO", observed=True)["CANTIDAD"].sum().reset_index()
     df_departamentos = df_departamentos.sort_values("CANTIDAD", ascending=False)
     
     fig = px.bar(

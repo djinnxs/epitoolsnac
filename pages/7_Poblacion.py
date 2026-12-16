@@ -215,7 +215,7 @@ if not df_data_display.empty:
         # 2.2. GRÁFICO DE BARRAS POR SEXO (SOLO PARA DEPARTAMENTO)
         
         # Usamos df_poblacion_total (solo Varones y Mujeres) para el gráfico de barras
-        pob_sexo = df_poblacion_total.groupby('sexo_nombre')['poblacion'].sum().reset_index()
+        pob_sexo = df_poblacion_total.groupby('sexo_nombre', observed=True)['poblacion'].sum().reset_index()
 
         if not pob_sexo.empty:
             fig_bar = go.Figure()

@@ -34,7 +34,7 @@ st.markdown(f'''<center>
 # Solo el título sin logo
 #st.markdown('<center><h3 style="font-weight:bold; padding:5px; border-radius:6px; width:100%;">&#x1F4C8; SNVS Corredores endémicos</h3></center>', unsafe_allow_html=True)
 
-from utils.common import query_duckdb, get_distinct_events, get_distinct_departments, get_distinct_years, get_distinct_provinces, get_parquet_path
+from utils.common import query_duckdb, get_distinct_events, get_distinct_departments, get_distinct_years, get_distinct_provinces, get_parquet_path, show_data_corte
 
 # Cargar filtros
 events = get_distinct_events()
@@ -100,10 +100,11 @@ if st.button("Generar Gráfico"):
     where_str = " AND ".join(where_clauses)
     
     query = f"""
-    SELECT CODIGO_PROVINCIA, PROVINCIA, DEPARTAMENTO, ANIO, SEMANA, ID_SNVS_EVENTO_AGRP,
-           NOMBREEVENTOAGRP, IDEDAD, GRUPO, CANTIDAD, FECHAREGISTROCLINICA
+    SELECT CODIGO_PROVINCIA, PROVINCIA, DEPARTAMENTO, ANIO, SEMANA,
+           NOMBREEVENTOAGRP, SUM(CANTIDAD) AS CANTIDAD
     FROM {{parquet}}
     WHERE {where_str}
+    GROUP BY CODIGO_PROVINCIA, PROVINCIA, DEPARTAMENTO, ANIO, SEMANA, NOMBREEVENTOAGRP
     """
         
     clinica = query_duckdb(query)
@@ -264,10 +265,8 @@ if st.button("Generar Gráfico"):
                 "La línea negra es la del año elegido; arrastra la barra inferior para zoom."
             )
             
-            # Sección para la fecha de última actualización
-            if 'FECHAREGISTROCLINICA' in clinica.columns:
-                last_update_date = clinica['FECHAREGISTROCLINICA'].max()
-                st.markdown('<style>div.block-container{padding-top:1rem;}</style>', unsafe_allow_html=True)
-                st.write(f"Última actualización: {last_update_date}")
+            # Fecha de última actualización (sin leer la base completa)
+            st.markdown('<style>div.block-container{padding-top:1rem;}</style>', unsafe_allow_html=True)
+            show_data_corte("Última actualización:")
         else:
              st.warning("No hay datos históricos suficientes para calcular el corredor (se necesitan 5 años previos).")

@@ -62,19 +62,23 @@ if calcular_tabla:
     # Formatear eventos para SQL
     events_str = "', '".join(evento)
     
-    # DuckDB query
-    query = f"""
-    SELECT PROVINCIA, DEPARTAMENTO, ANIO, SEMANA, ID_SNVS_EVENTO_AGRP,
-           NOMBREEVENTOAGRP, IDEDAD, GRUPO, CANTIDAD, FECHAREGISTROCLINICA
-    FROM {{parquet}}
-    WHERE ANIO IN ({years_str})
-      AND NOMBREEVENTOAGRP IN ('{events_str}')
-      AND SEMANA != 53
-    """
-
+    # DuckDB query (agregada en SQL: no hace falta traer el detalle por edad)
+    filtros = [
+        f"ANIO IN ({years_str})",
+        f"NOMBREEVENTOAGRP IN ('{events_str}')",
+        "SEMANA != 53",
+    ]
     if filtro_provincia and filtro_provincia != "Todas":
-        query += f" AND PROVINCIA = '{filtro_provincia}'"
-    
+        filtros.append(f"PROVINCIA = '{filtro_provincia}'")
+    where_sql = " AND ".join(filtros)
+
+    query = f"""
+    SELECT PROVINCIA, DEPARTAMENTO, ANIO, SEMANA,
+           NOMBREEVENTOAGRP, SUM(CANTIDAD) AS CANTIDAD
+    FROM {{parquet}}
+    WHERE {where_sql}
+    GROUP BY PROVINCIA, DEPARTAMENTO, ANIO, SEMANA, NOMBREEVENTOAGRP
+    """
     clinica = query_duckdb(query)
     
     if clinica.empty:
@@ -92,7 +96,7 @@ if calcular_tabla:
         clinica.sort_values([nivel_col], inplace=True)
         clinica.reset_index(drop=True, inplace=True)
 
-        df_agrupado = clinica.groupby([nivel_col, 'ANIO', 'SEMANA', 'NOMBREEVENTOAGRP'], as_index=False).agg({
+        df_agrupado = clinica.groupby([nivel_col, 'ANIO', 'SEMANA', 'NOMBREEVENTOAGRP'], as_index=False, observed=True).agg({
             'IDEDAD': 'first',
             'GRUPO': 'first',
             'CANTIDAD': 'sum'

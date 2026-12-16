@@ -86,12 +86,12 @@ if st.session_state.get("generar_tasas"):
 
     if not poblacion_prov.empty:
         poblacion_prov = poblacion_prov[poblacion_prov["sexo_nombre"] == "Ambos sexos"]
-        poblacion_prov = poblacion_prov.groupby(["ano", "juri", "juri_nombre"], as_index=False)["poblacion"].sum()
+        poblacion_prov = poblacion_prov.groupby(["ano", "juri", "juri_nombre"], as_index=False, observed=True)["poblacion"].sum()
         poblacion_prov["juri"] = poblacion_prov["juri"].astype(str).str.zfill(2)
 
     if not poblacion_depto.empty:
         poblacion_depto = poblacion_depto[poblacion_depto["sexo_nombre"] == "Ambos sexos"]
-        poblacion_depto = poblacion_depto.groupby(["ano", "juri", "juri_nombre"], as_index=False)["poblacion"].sum()
+        poblacion_depto = poblacion_depto.groupby(["ano", "juri", "juri_nombre"], as_index=False, observed=True)["poblacion"].sum()
         poblacion_depto["juri"] = poblacion_depto["juri"].astype(str).str.zfill(5)
 
     where_parts = [f"ANIO = {anio}", f"NOMBREEVENTOAGRP = '{evento}'"]
@@ -124,10 +124,10 @@ if st.session_state.get("generar_tasas"):
                 if df_rs_merged.empty:
                     st.info("No hay datos de Región Sanitaria para los filtros seleccionados.")
                 else:
-                    rs_agrupado = df_rs_merged.groupby("RS", as_index=False)["CANTIDAD"].sum()
+                    rs_agrupado = df_rs_merged.groupby("RS", as_index=False, observed=True)["CANTIDAD"].sum()
                     pob_rs = poblacion_depto.merge(
                         df_rs, left_on='juri', right_on='CODIGO_LOCALIDAD'
-                    ).groupby("RS", as_index=False)["poblacion"].sum()
+                    ).groupby("RS", as_index=False, observed=True)["poblacion"].sum()
                     result_rs = rs_agrupado.merge(pob_rs, on='RS', how='left')
                     result_rs['Tasas'] = (result_rs['CANTIDAD'] / result_rs['poblacion']) * 100000
                     result = result_rs[['RS', 'CANTIDAD', 'poblacion', 'Tasas']].copy()
@@ -139,7 +139,7 @@ if st.session_state.get("generar_tasas"):
 
         elif filtro_depto:
             st.subheader(f"Tasas por Departamento - {evento} ({anio})")
-            agrupado_depto = filtered.groupby(["DEPARTAMENTO", "COD_DEPTO", "PROVINCIA"], as_index=False)["CANTIDAD"].sum()
+            agrupado_depto = filtered.groupby(["DEPARTAMENTO", "COD_DEPTO", "PROVINCIA"], as_index=False, observed=True)["CANTIDAD"].sum()
             merged = pd.merge(agrupado_depto, poblacion_depto, left_on='COD_DEPTO', right_on='juri', how='left')
             merged['Tasas'] = (merged['CANTIDAD'] / merged['poblacion']) * 100000
             merged['DEPARTAMENTO'] = merged['DEPARTAMENTO'].str.title()
@@ -152,7 +152,7 @@ if st.session_state.get("generar_tasas"):
 
         else:
             st.subheader(f"Tasas por Provincia - {evento} ({anio})")
-            agrupado_prov = filtered.groupby(["PROVINCIA", "CODIGO_PROVINCIA"], as_index=False)["CANTIDAD"].sum()
+            agrupado_prov = filtered.groupby(["PROVINCIA", "CODIGO_PROVINCIA"], as_index=False, observed=True)["CANTIDAD"].sum()
             merged = pd.merge(agrupado_prov, poblacion_prov, left_on='CODIGO_PROVINCIA', right_on='juri', how='left')
             merged['Tasas'] = (merged['CANTIDAD'] / merged['poblacion']) * 100000
             merged['PROVINCIA'] = merged['PROVINCIA'].str.title()

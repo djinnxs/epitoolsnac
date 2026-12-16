@@ -72,10 +72,10 @@ tab_prov, tab_evento, tab_heat = st.tabs([
 # TAB 1 — Atraso por provincia
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_prov:
-    ult_prov = df.groupby("PROVINCIA")["SEMANA"].max()
+    ult_prov = df.groupby("PROVINCIA", observed=True)["SEMANA"].max()
     atraso = (corte_se - ult_prov).astype(int)
 
-    recientes = df[df["SEMANA"] > corte_se - 4].groupby("PROVINCIA")["CANTIDAD"].sum()
+    recientes = df[df["SEMANA"] > corte_se - 4].groupby("PROVINCIA", observed=True)["CANTIDAD"].sum()
 
     tabla_prov = pd.DataFrame({
         "Provincia": ult_prov.index,
@@ -128,8 +128,8 @@ with tab_prov:
 # TAB 2 — Atraso por evento
 # ─────────────────────────────────────────────────────────────────────────────
 with tab_evento:
-    ult_ev = df.groupby("NOMBREEVENTOAGRP")["SEMANA"].max()
-    total_ev = df.groupby("NOMBREEVENTOAGRP")["CANTIDAD"].sum()
+    ult_ev = df.groupby("NOMBREEVENTOAGRP", observed=True)["SEMANA"].max()
+    total_ev = df.groupby("NOMBREEVENTOAGRP", observed=True)["CANTIDAD"].sum()
     atraso_ev = (corte_se - ult_ev).astype(int)
 
     tabla_ev = pd.DataFrame({
@@ -185,7 +185,7 @@ with tab_heat:
     )
 
     # Ordenar por atraso (las fuentes más atrasadas arriba)
-    orden = (corte_se - df.groupby("PROVINCIA")["SEMANA"].max()).sort_values(ascending=False)
+    orden = (corte_se - df.groupby("PROVINCIA", observed=True)["SEMANA"].max()).sort_values(ascending=False)
     piv = piv.reindex([p for p in orden.index if p in piv.index])
 
     if piv.empty:
