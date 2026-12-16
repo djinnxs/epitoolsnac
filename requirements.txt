@@ -25,3 +25,5 @@ streamlit-echarts==0.4.0
 Pillow>=10.0.0,<13
 meteostat>=1.6.5
 tornado>=6.2
+pycountry>=23.0.0
+pycountry-convert>=0.7.2

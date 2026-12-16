@@ -365,6 +365,57 @@ def get_distinct_events():
         pass
     return []
 
+def _norm_provincia(nombre):
+    import unicodedata
+    txt = str(nombre or "").strip()
+    return "".join(ch for ch in unicodedata.normalize("NFKD", txt) if not unicodedata.combining(ch)).lower()
+
+
+_PROVINCIAS_CANONICAS = {
+    "buenos aires": "Buenos Aires",
+    "caba": "CABA",
+    "capital federal": "CABA",
+    "ciudad autonoma de buenos aires": "CABA",
+    "ciudad de buenos aires": "CABA",
+    "catamarca": "Catamarca",
+    "chaco": "Chaco",
+    "chubut": "Chubut",
+    "cordoba": "Córdoba",
+    "corrientes": "Corrientes",
+    "entre rios": "Entre Ríos",
+    "formosa": "Formosa",
+    "jujuy": "Jujuy",
+    "la pampa": "La Pampa",
+    "la rioja": "La Rioja",
+    "mendoza": "Mendoza",
+    "misiones": "Misiones",
+    "neuquen": "Neuquén",
+    "rio negro": "Río Negro",
+    "salta": "Salta",
+    "san juan": "San Juan",
+    "san luis": "San Luis",
+    "santa cruz": "Santa Cruz",
+    "santa fe": "Santa Fe",
+    "sante fe": "Santa Fe",
+    "santiago del estero": "Santiago del Estero",
+    "tierra del fuego": "Tierra del Fuego",
+    "tierra del fuego, antartida e islas del atlantico sur": "Tierra del Fuego",
+    "tucuman": "Tucumán",
+}
+
+
+def canonical_province_name(nombre):
+    """Devuelve un nombre canónico (con tilde) para provincias con variantes."""
+    key = _norm_provincia(nombre)
+    return _PROVINCIAS_CANONICAS.get(key, str(nombre).strip())
+
+
+def sql_provincia_filter(columna, valor):
+    """Filtro SQL tolerante a variantes con/sin tilde (Cordoba/Córdoba)."""
+    safe = str(valor).replace("'", "''")
+    return f"strip_accents(lower({columna})) = strip_accents(lower('{safe}'))"
+
+
 @st.cache_data(ttl=3600)
 def get_distinct_provinces():
     try:
@@ -373,8 +424,10 @@ def get_distinct_provinces():
             "SELECT DISTINCT PROVINCIA FROM {parquet} WHERE PROVINCIA IS NOT NULL ORDER BY PROVINCIA",
             filename=archivo,
         )
-        if not df.empty:
-            return df['PROVINCIA'].tolist()
+        seen = set()
+        for prov in df['PROVINCIA'].tolist():
+            seen.add(canonical_province_name(prov))
+        return sorted(seen)
     except Exception:
         pass
     return []
